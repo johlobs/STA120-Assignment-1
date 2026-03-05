@@ -1,0 +1,5 @@
+"filename","group","treatment"
+"data/extract_groupA_2023-02-03.csv","groupA",FALSE
+"data/extract_groupB_2023-02-09.csv","groupB",FALSE
+"data/extract_groupA_2024-03-01.csv","groupA",TRUE
+"data/extract_groupB_2024-02-15.csv","groupB",FALSE
