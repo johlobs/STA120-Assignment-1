@@ -3,11 +3,13 @@ library(gtsummary)
 library(ggplot2)
 
 # Identifying folder with files
-fileplace <- dirname(rstudioapi::selectFile(caption = "Select any file in your data folder"))
+setwd(tcltk::tk_choose.dir(caption = "Select your project folder"))
+fileplace <- "data"
 
 # PREPARE: Creating data frames from CSV-files ---------------------------------
 make_frame <- function(filename) {
-  frame <- data.table::fread(filename) |> as.data.frame() # Reads from CSV to data frame
+  frame <- data.table::fread(filename) |> 
+    as.data.frame() # Reads from CSV to data frame
   return(frame) 
 }
 
@@ -38,7 +40,7 @@ rename_column <- function(frame, currentname, newname) {
 
 # ---------------------------DATA CLEANING -------------------------------------
 
-# CLEAN: HELP FUNCTION TO COMPUTE AGE: Extract dates from filenames. 
+# CLEAN: HELP FUNCTION TO COMPUTE AGE: Extract dates from filenames 
 extract_date <- function(filename) {
   date_list <- list() # Create empty list to store extracted dates
   name <- basename(filename) # Get only the file name
@@ -62,6 +64,7 @@ compute_age <- function(frame, extracted_date, birth_col = "datebirth") {
 }
 
 # CLEAN: REMOVE DOTS, SPACES, CONVERT TO LOWERCASE ----------------------------
+
 clean_text <- function(vector) {
   
   vector |> # Apply all functions to the vector given as an argument 
@@ -124,6 +127,7 @@ split_bp <- function(bp_vector) {
 }
 
 # CLEAN: BLOOD PRESSURE: PRIMARY FUNCTION THAT CALLS HELP FUNCTIONS ------------
+
 numerical_bp <- function(frame, col = "bp") {
   cleaned_bp <- clean_bp_text(frame[[col]])
   split <- split_bp(cleaned_bp)
@@ -135,10 +139,10 @@ numerical_bp <- function(frame, col = "bp") {
   return(frame)
 }
 
-# F------------------ FRAME: FUNCTION THAT CALLS ABOVE FUNCTIONS ---------------
+# ------------------ FRAME: FUNCTION THAT CALLS ABOVE FUNCTIONS ---------------
 
 prepare_frame <- function(filename) {
-  filedate <- extract_date(filename) # <-- extract date first
+  filedate <- extract_date(filename) # Extract date first
   
   frame <- filename |>
     make_frame() |> # Read CSV file into data frame
@@ -146,7 +150,7 @@ prepare_frame <- function(filename) {
     convert_dates() |> # Convert to YYYY-MM-DD and date format
     rename_column("diabetes type", "diabetes") |> # Changes name on column
     compute_age(filedate) |> # Compute age and ad new column 
-    clean_diabetes() |>
+    clean_diabetes() |> # Make types specification for diabetes uniform 
     numerical_bp() 
   
   frame$filedate <- filedate # Add column with file date
@@ -164,17 +168,16 @@ categorize <- function(frame) {
   a_later <- "extract_groupA_2024-03-01.csv" # Group A 2024 
   b_later <- "extract_groupB_2024-02-15.csv" # Group B 2024 
   
-  frame$control <- NA_real_ # Group B 2023 and 2024 (control group)
-  frame$intervention <- NA_real_ # Group A 2023 and 2024 (intervention group)
+  frame$category <- NA_real_ 
   frame$baseyear <- NA_real_ # Group A and B 2023 (A and B before treatment and not treatment)
 
   # Only Group B, that is the control group (2023 and 204)
-  frame$control[frame$filename == b_baseyear] <- 0 # Group A 2023
-  frame$control[frame$filename == b_later] <- 1 # Group A 2024
+  frame$category[frame$filename == b_baseyear] <- "Control" # Group A 2023
+  frame$category[frame$filename == b_later] <- "Control" # Group A 2024
   
   # Only Group A, that is the intervention group 
-  frame$intervention[frame$filename == a_baseyear] <- 0 # Group A 2023
-  frame$intervention[frame$filename == a_later] <- 1 # A Group 2024
+  frame$category[frame$filename == a_baseyear] <- "Intervention" # Group A 2023
+  frame$category[frame$filename == a_later] <- "Intervention" # A Group 2024
 
   # Both Group A and B, on base year (overall)
   frame$baseyear[frame$filename == a_baseyear] <- 1 # Group A 2023 
@@ -190,22 +193,22 @@ categorize <- function(frame) {
 hypertension_condition <- function(frame) {
   
   # Logical vector: TRUE if any of the conditions are met
-  hypertension_flag <- frame$hypertension | 
-    (frame$bp_systolic > 140) | 
-    (frame$bp_diastolic > 90)
+  hypertension_criteria <- frame$hypertension | # If value equal to TRUE, otherwise FALSE
+    (frame$bp_systolic > 140) | # or if systolic blood pressure over 140 then TRUE, otherwise FALSE
+    (frame$bp_diastolic > 90) #  or if diastolic blood pressure over 90 then TRUE, otherwise FALSE
   
   # Handle NA: set to FALSE if no information is available
-  hypertension_flag[is.na(hypertension_flag)] <- FALSE
+  hypertension_criteria[is.na(hypertension_criteria)] <- FALSE
   
   # Add as a new column in the data frame
-  frame$hypertension_flag <- hypertension_flag
+  frame$hypertension_criteria <- hypertension_criteria
   
   return(frame)
 }
 
 # COMPUTE RISK OF CHRONIC KIDNEY DISEASE ---------------------------------------
 
-compute_at_risk_ckd <- function(frame) {
+compute_at_risk <- function(frame) {
   
   # Compute hypertension flag using the helper function
   frame <- hypertension_condition(frame)
@@ -218,14 +221,14 @@ compute_at_risk_ckd <- function(frame) {
   diabetes_t2 <- frame$diabetes == "2"
   
   # Combine all risk factors with OR (any risk factor is enough)
-  frame$at_risk_ckd <- obesity | frame$hypertension_flag | cvd_flag | smoker_flag | diabetes_t1 | diabetes_t2
+  frame$at_risk <- obesity | frame$hypertension_criteria | cvd_flag | smoker_flag | diabetes_t1 | diabetes_t2
   
   return(frame)
 }
 
 # COMPUTE: RECENT CKD ----------------------------------------------------------
 
-compute_recent_ckd <- function(frame, reference_date_col = "filedate",
+compute_recent_healthcheck <- function(frame, reference_date_col = "filedate",
                                acr_col = "acr_date", egfr_col = "egfrdat", bp_col = "bp_date") {
   
   missing_cols <- setdiff(c(reference_date_col, acr_col, egfr_col, bp_col), names(frame))
@@ -235,7 +238,7 @@ compute_recent_ckd <- function(frame, reference_date_col = "filedate",
   
   frame <- frame %>%
     dplyr::mutate(
-      recent_ckd = as.numeric(
+      recent_healthcheck = as.numeric(
         !is.na(.data[[acr_col]]) & (.data[[reference_date_col]] - .data[[acr_col]] <= 365) &
           !is.na(.data[[egfr_col]]) & (.data[[reference_date_col]] - .data[[egfr_col]] <= 365) &
           !is.na(.data[[bp_col]])   & (.data[[reference_date_col]] - .data[[bp_col]] <= 365)
@@ -250,13 +253,7 @@ compute_recent_ckd <- function(frame, reference_date_col = "filedate",
 create_baseyear_frame <- function(frame) {
   
   baseyear_frame <- frame |>
-    dplyr::filter(baseyear %in% c(0, 1)) |>
-    dplyr::mutate(
-      summary_group = dplyr::case_when(
-        baseyear == 0 ~ "Control",
-        baseyear == 1 ~ "Intervention"
-      )
-    )
+    dplyr::filter(baseyear %in% c(0, 1))
   return(baseyear_frame)
 }
 
@@ -266,27 +263,27 @@ summary_table <- function(frame) {
   
   # Variables to include in the table
   vars <- c(
-    "age", "sex", "bmi", "smoking", "hypertension", "cvd",
-    "diabetes", "bp_systolic", "bp_diastolic", "at_risk_ckd", "recent_ckd"
+    "age", "sex", "bmi", "smoking", "hypertension_criteria", "cvd",
+    "diabetes", "bp_systolic", "bp_diastolic", "at_risk", "recent_healthcheck"
   )
   
   # Create the gtsummary table
   tab <- gtsummary::tbl_summary(
     data = frame,
-    by = "summary_group",
+    by = "category",
     include = vars,
     label = list(
       age = "Age",
       sex = "Sex",
       bmi = "Body Mass Index (kg/m2)",
       smoking = "Current smoker",
-      hypertension = "Hypertension",
+      hypertension_criteria = "Hypertension", # Combination of diagnosis, high systolic and high diastolic
       cvd = "Cardiovascular Disease",
       diabetes = "Diabetes",
       bp_systolic = "Systolic Blood Pressure (mmHg)",
       bp_diastolic = "Diastolic Blood Pressure (mmHg)",
-      at_risk_ckd = "At risk of chronic disease",
-      recent_ckd = "Recent kidney health check"
+      at_risk = "At risk of chronic disease",
+      recent_healthcheck = "Recent kidney health check"
     ),
     type = list(
       age = "continuous2",
@@ -302,8 +299,8 @@ summary_table <- function(frame) {
       gtsummary::all_categorical() ~ "{n} ({p}%)"
     ),
     missing = "ifany"
-  ) %>% 
-    gtsummary::add_overall(last = TRUE) %>%   # Add overall to the right 
+  ) |> 
+    gtsummary::add_overall(last = TRUE) |>   # Add overall to the right 
     gtsummary::bold_labels()
   
   # Convert to gt object for rendering in R or HTML
@@ -311,18 +308,61 @@ summary_table <- function(frame) {
   return(gt_tab)
 }
 
+# FUNCTION FOR NEW FRAME WITH ONLY RISK PATIENTS  
+compute_proportion <- function(frame) {
+  
+  # Only risk patients
+  riskpatients <- frame |>
+    dplyr::filter(at_risk == TRUE) # The column "at_risk" contains TRUE/FALSE-values
+  
+  # Group by filedate and intervention/control
+  resultframe <- riskpatients |>
+    dplyr::group_by(filedate, category) |>
+    
+    dplyr::summarise(
+      prop_recent_healthcheck = mean(recent_healthcheck == 1, na.rm = TRUE), # proportion with recent health check
+      n = n(),                                                               # number of risk patients
+      se = sqrt(prop_recent_healthcheck * (1 - prop_recent_healthcheck) / n), # standard error
+      .groups = "drop"
+    )
+  
+  return(resultframe)
+}
+
+# FUNCTION TO PLOT GRAPH 
+plot_graph <- function(frame) { 
+  library(ggplot2)
+  graphplot <- ggplot(frame, aes(x = filedate, y = prop_recent_healthcheck, group = category, color = category)) +
+    geom_line(size = 1) +
+    geom_point(size = 3) +
+    geom_errorbar(aes(ymin = prop_recent_healthcheck - se, 
+                      ymax = prop_recent_healthcheck + se),
+                  width = 5) + # Based on days 
+    scale_x_date(date_labels = "%b %Y", date_breaks = "3 months") + # format x-axis accordingly
+    labs(
+      x = "Date of data extraction",
+      y = "Proportion of patients at risk with completed health checks",
+      color = "Group"
+    ) +
+    theme_minimal() +
+    theme(
+      text = element_text(size = 12),
+      plot.title = element_text(hjust = 0.5)
+    )
+  return(graphplot)
+}
+
 # ----------------------------- RUN functions ----------------------------------
 
-# Create list of all CSV files in the folder
-filelist <- list.files(fileplace, pattern = "\\.csv$", full.names = TRUE)
+# Finds extract-files in folder 
+filelist <- list.files(path = fileplace, pattern = "extract.+", full.names = TRUE)
 
-# RUNS FUNCTIONS TO PREPARE FRAME AND COMBINE
+# RUNS FUNCTIONS TO PREPARE FRAME AND COMBINE 
 frames <- lapply(filelist, prepare_frame)
 totframe <- dplyr::bind_rows(frames) |> categorize()
 
-# READ GROUPS 
+# Read group categories 
 groups <- read.csv(file.path(fileplace, "groups.csv"), stringsAsFactors = FALSE)
-groups$treatment <- ifelse(groups$treatment, 1, 0) # Make treatment numerical
 
 # RUNS FUNCTIONS FOR COMPUTATIONS ----------------------------------------------
 
@@ -330,56 +370,30 @@ groups$treatment <- ifelse(groups$treatment, 1, 0) # Make treatment numerical
 baseyear_frame <- create_baseyear_frame(totframe)
 
 # Compute recent ckd 
-baseyear_frame <- compute_recent_ckd(baseyear_frame)
+baseyear_frame <- compute_recent_healthcheck(baseyear_frame)
 
 # Compute at-risk CKD
-baseyear_frame <- compute_at_risk_ckd(baseyear_frame)
+baseyear_frame <- compute_at_risk(baseyear_frame)
 
+# Create summary table 
 table <- summary_table(baseyear_frame)
+
+# View summary table 
 table 
 
 # -----------------------------GRAPH -------------------------------------------
 
-# Ensure recent_ckd exists
-totframe <- compute_recent_ckd(totframe)
+# Compute recent health check, save in totframe
+totframe <- compute_recent_healthcheck(totframe)
 
-# Summarize for plotting along actual extraction dates
-plot_data <- totframe %>%
-  mutate(
-    # Use the actual file extraction date
-    extraction_date = filedate
-  ) %>%
-  mutate(
-    group = case_when(
-      intervention %in% c(0,1) ~ "Intervention",
-      control %in% c(0,1) ~ "Control",
-      TRUE ~ NA_character_
-    )
-  ) %>%
-  filter(!is.na(group)) %>%
-  group_by(group, extraction_date) %>%
-  summarise(
-    prop_recent_ckd = mean(recent_ckd == 1, na.rm = TRUE),
-    n = n(),
-    .groups = "drop"
-  )
+# Compute at risk, save in totframe
+totframe <- compute_at_risk(totframe)
 
-# Plot
-ggplot(plot_data, aes(x = extraction_date, y = prop_recent_ckd, color = group, group = group)) +
-  geom_line(size = 1) +
-  geom_point(size = 3) +
-  scale_x_date(date_labels = "%b %Y", date_breaks = "3 months") + # format x-axis accordingly
-  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
-  labs(
-    x = "Date of data extraction",
-    y = "Proportion of patients with completed health checks",
-    color = "Group",
-    title = "Proportion of patients with completed health checks over time"
-  ) +
-  theme_minimal() +
-  theme(
-    text = element_text(size = 12),
-    plot.title = element_text(hjust = 0.5)
-  )
+# Compute proportion of risk patients that have a recent health check, save in frame
+riskframe <- compute_proportion(totframe)
 
+# Plot graph
+dir.create("output", showWarnings = FALSE)
+p <- plot_graph(riskframe)
+ggsave("output/graph.png", plot = p, width = 8, height = 5)
 

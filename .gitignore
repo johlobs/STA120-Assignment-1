@@ -1,0 +1,8 @@
+.gitignore/
+_drafts/
+.Rhistory
+.RData
+.RDataTmp
+*.tmp
+~$*
+Rplots.pdf
